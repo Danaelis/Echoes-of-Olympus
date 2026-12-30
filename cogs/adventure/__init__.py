@@ -1,3 +1,4 @@
+
 """
 The IdleRPG Discord Bot
 Copyright (C) 2018-2021 Diniboy and Gelbpunkt
@@ -1136,44 +1137,6 @@ class Adventure(commands.Cog):
                 conn=conn,
             )
 
-        summer_reward_text = ""
-        summer_cog = (
-            self.bot.get_cog("SummerOlympics")
-            or self.bot.get_cog("SummerEvent")
-            or self.bot.get_cog("Summer")
-        )
-        if summer_cog is not None:
-            try:
-                summer_reward = await summer_cog.award_adventure_meters(
-                    ctx.author.id, num
-                )
-            except Exception as exc:
-                self.bot.logger.warning(
-                    "Summer marathon meter award failed for user %s on adventure %s: %r",
-                    ctx.author.id,
-                    num,
-                    exc,
-                    exc_info=True,
-                )
-                summer_reward = None
-            if summer_reward:
-                finish_text = ""
-                if summer_reward["just_finished"]:
-                    finish_text = "\n☀️ You crossed Apollo's marathon finish line!"
-                    if summer_reward["finish_rank"] == 1:
-                        finish_text += " You are the marathon winner!"
-                summer_reward_text = (
-                    "🏃 Summer Marathon: this adventure gave you **{meters_awarded:,}m** "
-                    "({meters:,}/{total:,}m total){finish}\n"
-                ).format(
-                    meters_awarded=summer_reward["meters_awarded"],
-                    meters=summer_reward["meters"],
-                    total=summer_cog.MARATHON_DISTANCE_METERS
-                    if hasattr(summer_cog, "MARATHON_DISTANCE_METERS")
-                    else 42195,
-                    finish=finish_text,
-                )
-
         await ctx.send(
             embed=discord.Embed(
                 title=_('Adventure Completed'),
@@ -1187,7 +1150,6 @@ class Adventure(commands.Cog):
                     "{stat}"
                     "💎 Value: **{value}**\n"
                     "⭐ Experience: **{xp}**\n"
-                    "{summer}"
                 ).format(
                     narrative=self.get_adventure_narrative(num, ADVENTURE_NAMES.get(num, str(num)), True),
                     gold=gold,
@@ -1198,7 +1160,6 @@ class Adventure(commands.Cog):
                     else (_("⚔️ Damage: **{damage}**\n").format(damage=item["damage"]) if item.get("damage") else _("🛡️ Armor: **{armor}**\n").format(armor=item.get("armor"))),
                     value=item["value"],
                     xp=int(xp),
-                    summer=summer_reward_text,
                     prefix=ctx.clean_prefix,
                     storage_type=storage_type,
                 ),

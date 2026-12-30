@@ -1637,151 +1637,6 @@ class GameMaster(commands.Cog):
             )
 
     @is_gm()
-    @commands.command(hidden=True, brief=_("Give Summer Olympics medals"))
-    @locale_doc
-    async def gmmedal(
-            self,
-            ctx,
-            target: UserWithCharacter,
-            amount: int,
-            medal_type: str,
-            *,
-            reason: str = None,
-    ):
-        _(
-            """`<target>` - A discord User with character
-            `<amount>` - The amount of medals to give, can be negative
-            `<medal_type>` - gold, silver, or bronze
-            `[reason]` - The reason this action was done, defaults to the command message link
-
-            Adjust Summer Olympics medals for a user.
-
-            Only Game Masters can use this command."""
-        )
-        summer_cog = (
-            self.bot.get_cog("SummerOlympics")
-            or self.bot.get_cog("SummerEvent")
-            or self.bot.get_cog("Summer")
-        )
-        if summer_cog is None:
-            return await ctx.send(_("SummerOlympics cog is not loaded."))
-
-        normalized_medal = summer_cog.normalize_medal_type(medal_type)
-        if normalized_medal is None:
-            return await ctx.send(_("Invalid medal type. Use gold, silver, or bronze."))
-
-        success = await summer_cog.add_medals(target.id, normalized_medal, amount)
-        if not success:
-            return await ctx.send(_("Could not update medals for that user."))
-
-        medal_display = f"{summer_cog.MEDAL_EMOJIS[normalized_medal]} {normalized_medal}"
-        await ctx.send(
-            _("Successfully gave **{amount}** {medal} medal(s) to **{target}**.").format(
-                amount=amount,
-                medal=medal_display,
-                target=target,
-            )
-        )
-
-        with handle_message_parameters(
-                content="**{gm}** gave **{amount}** {medal} Summer Olympics medal(s) to **{target}**.\n\nReason: *{reason}*".format(
-                    gm=ctx.author,
-                    amount=amount,
-                    medal=medal_display,
-                    target=target,
-                    reason=reason or f"<{ctx.message.jump_url}>",
-                )
-        ) as params:
-            await self.bot.http.send_message(
-                self.bot.config.game.gm_log_channel,
-                params=params,
-            )
-
-    @is_gm()
-    @commands.command(hidden=True, brief=_("Give Summer Olympics medals to multiple users"))
-    @locale_doc
-    async def gmmedals(
-            self,
-            ctx,
-            targets: commands.Greedy[UserWithCharacter],
-            amount: int,
-            medal_type: str,
-            *,
-            reason: str = None,
-    ):
-        _(
-            """`<targets>` - One or more Discord users with characters
-            `<amount>` - The amount of medals to give each user, can be negative
-            `<medal_type>` - gold, silver, or bronze
-            `[reason]` - The reason this action was done, defaults to the command message link
-
-            Adjust Summer Olympics medals for multiple users.
-
-            Only Game Masters can use this command."""
-        )
-        if not targets:
-            return await ctx.send(_("No valid users with characters were provided."))
-
-        summer_cog = (
-            self.bot.get_cog("SummerOlympics")
-            or self.bot.get_cog("SummerEvent")
-            or self.bot.get_cog("Summer")
-        )
-        if summer_cog is None:
-            return await ctx.send(_("SummerOlympics cog is not loaded."))
-
-        normalized_medal = summer_cog.normalize_medal_type(medal_type)
-        if normalized_medal is None:
-            return await ctx.send(_("Invalid medal type. Use gold, silver, or bronze."))
-
-        success_count = 0
-        failed_targets = []
-        for target in targets:
-            try:
-                success = await summer_cog.add_medals(target.id, normalized_medal, amount)
-            except Exception:
-                success = False
-            if success:
-                success_count += 1
-            else:
-                failed_targets.append(str(target))
-
-        medal_display = f"{summer_cog.MEDAL_EMOJIS[normalized_medal]} {normalized_medal}"
-        if success_count:
-            await ctx.send(
-                _("Successfully gave **{amount}** {medal} medal(s) to **{count}** users.").format(
-                    amount=amount,
-                    medal=medal_display,
-                    count=success_count,
-                )
-            )
-
-        if failed_targets:
-            failed_list = ", ".join(failed_targets[:10])
-            if len(failed_targets) > 10:
-                failed_list += "..."
-            await ctx.send(
-                _("Failed to update medals for {count} users: {users}").format(
-                    count=len(failed_targets),
-                    users=failed_list,
-                )
-            )
-
-        with handle_message_parameters(
-                content="**{gm}** gave **{amount}** {medal} Summer Olympics medal(s) to **{count}** users.\n\nReason: *{reason}*".format(
-                    gm=ctx.author,
-                    amount=amount,
-                    medal=medal_display,
-                    count=success_count,
-                    reason=reason or f"<{ctx.message.jump_url}>",
-                )
-        ) as params:
-            await self.bot.http.send_message(
-                self.bot.config.game.gm_log_channel,
-                params=params,
-            )
-
-    @is_gm()
     @commands.command(hidden=True, brief=_("Generate XP"))
     @locale_doc
     async def gmxp(
@@ -4310,7 +4165,10 @@ class GameMaster(commands.Cog):
     @is_gm()
     @commands.group(hidden=True, invoke_without_command=True)
     async def badges(self, ctx: Context, user: UserWithCharacter) -> None:
-        badges = Badge.from_db(ctx.user_data["badges"])
+        current = await self.bot.pool.fetchval(
+            'SELECT badges FROM profile WHERE "user"=$1;', user.id
+        )
+        badges = Badge.from_db(current)
 
         if badges:
             await ctx.send(badges.to_pretty())
@@ -4322,7 +4180,10 @@ class GameMaster(commands.Cog):
     async def badges_add(
             self, ctx: Context, user: UserWithCharacter, badge: BadgeConverter
     ) -> None:
-        badges = Badge.from_db(ctx.user_data["badges"])
+        current = await self.bot.pool.fetchval(
+            'SELECT badges FROM profile WHERE "user"=$1;', user.id
+        )
+        badges = Badge.from_db(current)
         badges |= badge
 
         await self.bot.pool.execute(
@@ -4336,8 +4197,11 @@ class GameMaster(commands.Cog):
     async def badges_rem(
             self, ctx: Context, user: UserWithCharacter, badge: BadgeConverter
     ) -> None:
-        badges = Badge.from_db(ctx.user_data["badges"])
-        badges ^= badge
+        current = await self.bot.pool.fetchval(
+            'SELECT badges FROM profile WHERE "user"=$1;', user.id
+        )
+        badges = Badge.from_db(current)
+        badges &= ~badge
 
         await self.bot.pool.execute(
             'UPDATE profile SET "badges"=$1 WHERE "user"=$2;', badges.to_db(), user.id

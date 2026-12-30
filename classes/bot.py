@@ -200,7 +200,13 @@ class Bot(commands.AutoShardedBot):
             **second_database_creds, min_size=10, max_size=20, command_timeout=60.0
         )
 
-        startup_extensions = list(self.config.bot.initial_extensions)
+        # Retired seasonal extensions remain in source for historical recovery,
+        # but are excluded even when an older config still lists them.
+        retired_extensions = {"cogs.summerevent", "cogs.summerenigma"}
+        startup_extensions = [
+            ext for ext in self.config.bot.initial_extensions
+            if ext not in retired_extensions
+        ]
         required_startup_extensions = (
             "cogs.antiscript",
             "cogs.echoesdex",
@@ -210,6 +216,11 @@ class Bot(commands.AutoShardedBot):
             "cogs.dreambound_spring",
             "cogs.olympusdash",
             "cogs.chariotrace",
+            "cogs.lykaion",
+            "cogs.russian",
+            "cogs.hungergames",
+            "cogs.minigamescheduler",
+            "cogs.newyear",
         )
 
         missing_from_config = [
@@ -240,14 +251,17 @@ class Bot(commands.AutoShardedBot):
             if ext not in startup_extensions:
                 startup_extensions.append(ext)
 
+        self._startup_extension_failures = set()
         for extension in startup_extensions:
             try:
                 print(f"[startup] Loading extension {extension}...", flush=True)
                 await asyncio.wait_for(self.load_extension(extension), timeout=25)
                 print(f"[startup] Loaded extension {extension}", flush=True)
             except asyncio.TimeoutError:
+                self._startup_extension_failures.add(extension)
                 print(f"[startup] Timeout loading extension {extension}; skipping.", file=sys.stderr, flush=True)
             except Exception:
+                self._startup_extension_failures.add(extension)
                 print(f"Failed to load extension {extension}.", file=sys.stderr, flush=True)
                 traceback.print_exc()
 
@@ -320,8 +334,8 @@ class Bot(commands.AutoShardedBot):
         guild=None,
         statatk=None,
         statdef=None,
-        xp=None,  # compatibility: some call sites still pass xp
         god=None,
+        xp=None,
         conn=None,
     ):
         """Generates the raidstats for a user"""
@@ -339,7 +353,7 @@ class Bot(commands.AutoShardedBot):
             or statdef is None
         ):
             row = await conn.fetchrow('SELECT * FROM profile WHERE "user"=$1;', v)
-            atkmultiply, defmultiply, classes, race, guild, user_god, statatk, statdef = (
+            atkmultiply, defmultiply, classes, race, guild, user_god, statatk, statdef, xp = (
                 row["atkmultiply"],
                 row["defmultiply"],
                 row["class"],
@@ -348,9 +362,12 @@ class Bot(commands.AutoShardedBot):
                 row["god"],
                 row["statatk"],
                 row["statdef"],
+                row["xp"],
             )
             if god is not None and god != user_god:
                 raise ValueError()
+        if xp is None:
+            xp = await conn.fetchval('SELECT "xp" FROM profile WHERE "user"=$1;', v)
         damage, armor = await self.get_damage_armor_for(
             v, classes=classes, race=race, conn=conn
         )
@@ -367,6 +384,12 @@ class Bot(commands.AutoShardedBot):
         atkmultiply += statatk * Decimal('0.1')
         defmultiply += statdef * Decimal('0.1')
 
+        # Scale raid attack/defense from character level before multipliers.
+        # This keeps level progression relevant even with fixed weapon loadouts.
+        level = Decimal(rpgtools.xptolevel(int(xp)))
+        damage = Decimal(str(damage)) + (level * Decimal("5"))
+        armor = Decimal(str(armor)) + (level * Decimal("4"))
+
         #for c in classes:
             #if c and c.in_class_line(Raider):
                 #grade = c.class_grade()
@@ -374,15 +397,6 @@ class Bot(commands.AutoShardedBot):
                 #defmultiply = defmultiply + Decimal("0.1") * grade
         dmg = damage * atkmultiply
         deff = armor * defmultiply
-
-        # FableReborn parity: apply equipped amulet attack/defense as flat raidstat bonuses.
-        amulet = await conn.fetchrow(
-            'SELECT "attack", "defense" FROM amulets WHERE "user_id"=$1 AND "equipped"=true;',
-            v,
-        )
-        if amulet:
-            dmg += amulet["attack"] or 0
-            deff += amulet["defense"] or 0
 
         if local:
             await self.pool.release(conn)
@@ -397,6 +411,7 @@ class Bot(commands.AutoShardedBot):
         race=None,
         guild=None,
         god=None,
+        xp=None,
         conn=None,
     ):
         """Generates the raidstats for a user"""
@@ -413,16 +428,19 @@ class Bot(commands.AutoShardedBot):
             or guild is None
         ):
             row = await conn.fetchrow('SELECT * FROM profile WHERE "user"=$1;', v)
-            atkmultiply, defmultiply, classes, race, guild, user_god = (
+            atkmultiply, defmultiply, classes, race, guild, user_god, xp = (
                 row["atkmultiply"],
                 row["defmultiply"],
                 row["class"],
                 row["race"],
                 row["guild"],
                 row["god"],
+                row["xp"],
             )
             if god is not None and god != user_god:
                 raise ValueError()
+        if xp is None:
+            xp = await conn.fetchval('SELECT "xp" FROM profile WHERE "user"=$1;', v)
         damage, armor = await self.get_damage_armor_for(
             v, classes=classes, race=race, conn=conn
         )
@@ -441,6 +459,11 @@ class Bot(commands.AutoShardedBot):
 
         atkmultiply = atkmultiply + dmgbuff
         defmultiply = defmultiply + deffbuff
+
+        # Keep juggernaut raid calculations aligned with normal raid scaling.
+        level = Decimal(rpgtools.xptolevel(int(xp)))
+        damage = Decimal(str(damage)) + (level * Decimal("5"))
+        armor = Decimal(str(armor)) + (level * Decimal("4"))
 
         dmg = damage * atkmultiply
         deff = armor * defmultiply
